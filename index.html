@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Christmas</title>
+    <style>
+        * {
+            padding: 0;
+            margin: 0;
+            box-sizing: border-box;
+        }
+        body {
+            /* 深邃夜空背景 */
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            font-family: 'Arial', sans-serif;
+        }
+        
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="canvas-container">
+        <canvas id="scene"></canvas>
+    </div>
+
+    <script>
+        // --- 有序菜花矩阵系统 ---
+        class CaihuaSystem {
+            constructor(width, height) {
+                this.resize(width, height);
+                this.particles = [];
+                this.frame = 0;
+                
+                // 盖章阶段控制
+                // 0: 铺背景, 1: 菜, 2: 花, 3: Merry, 4: Christmas, 5: 完成(触发树)
+                this.stage = 0; 
+                this.stageTimer = 0; // 阶段计时器
+                
+                this.colors = ['#FF69B4', '#00FFCC', '#FFFF00', '#FF4500', '#ADFF2F', '#FFFFFF', '#00BFFF'];
+                
+                // 网格配置
+                this.fontSize = 40; 
+                this.spacing = 40;  
+                this.currentIndex = 0; 
+                
+                this.cols = Math.floor(this.width / this.spacing) + 1;
+                this.rows = Math.floor(this.height / this.spacing) + 1;
+                this.maxParticles = this.cols * this.rows;
+                
+                this.chars = ["菜", "花"]; 
+            }
+
+            resize(w, h) {
+                this.width = w;
+                this.height = h;
+                this.cols = Math.floor(this.width / (this.spacing || 40)) + 1;
+            }
+
+            update() {
+                this.frame++;
+
+                // --- 阶段 0: 铺满背景小菜花 ---
+                if (this.stage === 0) {
+                    let spawnCount = 1; // 核心修改：固定为1，保持匀速，不再加速
+                    
+                    if (this.currentIndex < this.maxParticles) {
+                        // 移除了之前的加速逻辑 (if frame > 200 spawnCount = 3 ...)
+
+                        for(let i=0; i<spawnCount; i++) {
+                            if (this.currentIndex >= this.maxParticles) break;
+
+                            let col = this.currentIndex % this.cols;
+                            let row = Math.floor(this.currentIndex / this.cols);
+                            
+                            let x = col * this.spacing;
+                            let y = row * this.spacing + this.spacing; 
+
+                            this.particles.push({
+                                text: this.chars[this.currentIndex % 2], 
+                                x: x,
+                                y: y,
+                                scale: 0.1, 
+                                targetScale: Math.random() * 0.5 + 0.8, 
+                                scaleVel: 0, 
+                                rotation: (Math.random() - 0.5) * 0.5, 
+                                color: this.colors[Math.floor(Math.random() * this.colors.length)],
+                                type: 'normal'
+                            });
+
+                            this.currentIndex++;
+                        }
+                    } else {
+                        // 背景铺满了，进入下一阶段
+                        this.stage = 1;
+                        this.stageTimer = this.frame;
+                    }
+                } 
+                
+                // --- 阶段 1-4: 逐个盖章 ---
+                // 每个章间隔大约 40 帧 (约0.7秒)
+                else {
+                    let interval = 40;
+                    
+                    if (this.stage === 1 && this.frame - this.stageTimer > 10) { // 稍微停顿一下再开始
+                        this.particles.push(this.createStamp("菜", -70, -120, '#FF69B4', 100));
+                        this.stage = 2;
+                        this.stageTimer = this.frame;
+                    }
+                    else if (this.stage === 2 && this.frame - this.stageTimer > interval) {
+                        this.particles.push(this.createStamp("花", 70, -120, '#FF69B4', 100));
+                        this.stage = 3;
+                        this.stageTimer = this.frame;
+                    }
+                    else if (this.stage === 3 && this.frame - this.stageTimer > interval) {
+                        // Merry 放左边，右对齐
+                        this.particles.push(this.createStamp("Merry", -10, 60, '#FFD700', 80, "right"));
+                        this.stage = 4;
+                        this.stageTimer = this.frame;
+                    }
+                    else if (this.stage === 4 && this.frame - this.stageTimer > interval) {
+                        // Christmas 放右边，左对齐
+                        this.particles.push(this.createStamp("Christmas", 10, 60, '#FFD700', 80, "left"));
+                        this.stage = 5; // 全部盖完
+                        this.stageTimer = this.frame; // 记录完成时间，给树做延迟
+                    }
+                }
+
+                // 物理参数
+                const springStrength = 0.2; 
+                const friction = 0.65;     
+
+                this.particles.forEach(p => {
+                    // 普通菜花：弹簧物理效果
+                    if (p.type === 'normal') {
+                        let force = (p.targetScale - p.scale) * springStrength;
+                        p.scaleVel += force;
+                        p.scaleVel *= friction;
+                        p.scale += p.scaleVel;
+                    }
+                    
+                    // 盖章动画 (强力重击)
+                    if (p.type === 'stamp') {
+                         p.scale += (p.targetScale - p.scale) * 0.25; 
+                         if (Math.abs(p.scale - p.targetScale) < 0.05) {
+                             p.scale = p.targetScale + Math.sin(this.frame * 0.2) * 0.02; 
+                         }
+                    }
+                });
+            }
+
+            createStamp(text, offsetX, offsetY, color, fontSize, align = "center") {
+                return {
+                    text: text,
+                    x: this.width / 2 + offsetX,
+                    y: this.height / 2 + offsetY,
+                    scale: 6, // 举得高高的
+                    targetScale: 1, 
+                    rotation: (Math.random() - 0.5) * 0.3, // 随机微倾斜
+                    color: color,
+                    type: 'stamp',
+                    fontSize: fontSize,
+                    align: align
+                };
+            }
+
+            // 绘制普通背景
+            drawBackground(ctx) {
+                ctx.save();
+                this.particles.forEach(p => {
+                    if (p.type !== 'normal') return; 
+
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rotation);
+                    
+                    let s = Math.max(0, p.scale);
+                    ctx.scale(s, s);
+                    
+                    ctx.fillStyle = p.color;
+                    ctx.font = `bold ${this.fontSize}px Arial`;
+                    ctx.textAlign = "left"; 
+                    ctx.textBaseline = "bottom";
+                    ctx.globalAlpha = 0.8; 
+                    
+                    ctx.fillText(p.text, 0, 0);
+                    ctx.restore();
+                });
+                ctx.restore();
+            }
+
+            // 绘制大字前景
+            drawForeground(ctx) {
+                ctx.save();
+                // 过滤出印章
+                const stamps = this.particles.filter(p => p.type === 'stamp');
+                
+                stamps.forEach(p => {
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rotation); 
+                    let s = Math.max(0, p.scale);
+                    ctx.scale(s, s);
+                    
+                    ctx.font = `bold ${p.fontSize}px Arial`;
+                    ctx.textAlign = p.align; // 支持左中右对齐
+                    ctx.textBaseline = "middle";
+                    
+                    // 硬阴影
+                    ctx.fillStyle = "rgba(0, 0, 0, 0.5)"; 
+                    ctx.fillText(p.text, 5, 5); 
+                    
+                    ctx.fillStyle = p.color;
+                    ctx.fillText(p.text, 0, 0);
+                    
+                    ctx.strokeStyle = "#fff";
+                    ctx.lineWidth = 2;
+                    ctx.strokeText(p.text, 0, 0);
+
+                    ctx.restore();
+                });
+                ctx.restore();
+            }
+        }
+
+        // --- 螺旋树核心逻辑 ---
+        var thetaMin = 0;
+        var thetaMax = 6 * Math.PI;
+        var period = 5;
+        var lineSpacing = 1 / 50;
+        var lineLength = lineSpacing / 2;
+        
+        var yScreenOffset; 
+        var xScreenOffset;
+        var xScreenScale;
+        var yScreenScale;
+        
+        var yCamera = 2;
+        var zCamera = -3;
+
+        var rate = 1 / (2 * Math.PI); 
+        var factor = rate / 3;
+
+        var treeState = {
+            growing: false,     
+            visibleMinTheta: thetaMax, 
+            growthSpeed: 0.15,
+            dimLevel: 0 
+        };
+
+        function run() {
+            var canvas = document.getElementById('scene');
+            var ctx = canvas.getContext('2d', { alpha: false }); 
+            
+            var caihuaSystem = new CaihuaSystem(window.innerWidth, window.innerHeight);
+
+            function resizeCanvas() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                
+                xScreenOffset = canvas.width / 2;
+                yScreenOffset = canvas.height * 0.5 + (canvas.height < 600 ? 50 : 100); 
+                
+                var minDim = Math.min(canvas.width, canvas.height);
+                xScreenScale = minDim * 0.8; 
+                yScreenScale = minDim * 0.8;
+                
+                if (caihuaSystem) caihuaSystem.resize(canvas.width, canvas.height);
+            }
+
+            window.addEventListener('resize', resizeCanvas);
+            resizeCanvas(); 
+
+            var spirals = [
+                new Spiral({
+                    foreground: "#ff0055", 
+                    angleOffset: Math.PI * 0.92,
+                    factor: 0.90 * factor,
+                    isShadow: true
+                }),
+                new Spiral({
+                    foreground: "#00ffcc", 
+                    angleOffset: -Math.PI * 0.08,
+                    factor: 0.90 * factor,
+                    isShadow: true
+                }),
+                new Spiral({
+                    foreground: "#ff0000", 
+                    angleOffset: Math.PI * 0.95,
+                    factor: 0.93 * factor,
+                    isShadow: true
+                }),
+                new Spiral({
+                    foreground: "#00cc88", 
+                    angleOffset: -Math.PI * 0.05,
+                    factor: 0.93 * factor,
+                    isShadow: true
+                }),
+                new Spiral({
+                    foreground: "#ff3366", 
+                    angleOffset: Math.PI,
+                    factor: factor,
+                    isMain: true
+                }),
+                new Spiral({
+                    foreground: "#00ffaa", 
+                    angleOffset: 0,
+                    factor: factor,
+                    isMain: true
+                })
+            ];
+
+            requestAnimationFrame(renderFrame); 
+
+            function renderFrame() {
+                requestAnimationFrame(renderFrame);
+
+                // 绘制基础背景
+                var gradient = ctx.createRadialGradient(
+                    canvas.width / 2, canvas.height / 2, 0, 
+                    canvas.width / 2, canvas.height / 2, canvas.width
+                );
+                gradient.addColorStop(0, '#1b2735');
+                gradient.addColorStop(1, '#090a0f');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // 更新物理系统
+                caihuaSystem.update();
+
+                // 1. 先绘制普通菜花 (背景层)
+                caihuaSystem.drawBackground(ctx);
+
+                // 2. 检查是否需要启动树的生长
+                // 当处于阶段5，且最后一个章盖完稍微等一会儿后
+                if (caihuaSystem.stage === 5 && !treeState.growing) {
+                    // 找到最后一个生成的印章 (Christmas)
+                    const lastStamp = caihuaSystem.particles[caihuaSystem.particles.length - 1];
+                    if (lastStamp && lastStamp.scale < 1.5) {
+                        treeState.growing = true;
+                    }
+                }
+
+                // 3. 绘制压暗层 (如果有树在长，压暗背景的小菜花)
+                if (treeState.growing) {
+                    if (treeState.dimLevel < 0.75) {
+                        treeState.dimLevel += 0.02;
+                    }
+                    ctx.fillStyle = `rgba(0, 0, 0, ${treeState.dimLevel})`;
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+
+                // 4. 绘制螺旋树 (现在是中间层，被大字压着)
+                if (treeState.growing) {
+                    if (treeState.visibleMinTheta > thetaMin) {
+                        treeState.visibleMinTheta -= treeState.growthSpeed;
+                    } else {
+                        treeState.visibleMinTheta = thetaMin; 
+                    }
+                    
+                    spirals.forEach(renderSpiral);
+                }
+
+                // 5. 最后绘制大字前景！(最顶层，确保不被遮挡)
+                caihuaSystem.drawForeground(ctx);
+            }
+
+            function renderSpiral(spiral) {
+                spiral.render(ctx, treeState.visibleMinTheta);
+            }
+
+            function Spiral(config) {
+                var offset = 0; 
+                this.render = function(ctx, visibleMinTheta) {
+                    offset -= 0.25; 
+                    if (offset <= -period) {
+                        offset += period;
+                    }
+
+                    ctx.save(); 
+                    
+                    if (config.isMain) {
+                        ctx.globalCompositeOperation = 'lighter'; 
+                        ctx.lineWidth = 4; 
+                    } else {
+                        ctx.globalCompositeOperation = 'source-over';
+                        ctx.lineWidth = 1.2; 
+                        ctx.globalAlpha = 0.8; 
+                    }
+
+                    ctx.strokeStyle = config.foreground;
+                    ctx.beginPath();
+                    
+                    let batchCount = 0;
+                    let lastAlpha = -1;
+                    let firstPoint = true;
+
+                    for (
+                        var theta = thetaMin + getThetaChangeRate(thetaMin, offset * lineSpacing / period, rate, factor); 
+                        theta < thetaMax; 
+                        theta += getThetaChangeRate(theta, lineSpacing, rate, factor)
+                    ) {
+                        if (theta < visibleMinTheta) continue;
+
+                        var thetaOld = (theta >= thetaMin) ? theta : thetaMin;
+                        var thetaNew = theta + getThetaChangeRate(theta, lineLength, rate, factor);
+
+                        if (thetaNew <= thetaMin) continue;
+
+                        var start = getPointByAngle(thetaOld, factor, config.angleOffset, rate);
+                        var end = getPointByAngle(thetaNew, factor, config.angleOffset, rate);
+                        
+                        let currentAlpha = config.isMain ? Math.min(1, start.alpha + 0.2) : 0.8;
+                        
+                        if (firstPoint) {
+                             ctx.moveTo(start.x, start.y);
+                             lastAlpha = currentAlpha;
+                             firstPoint = false;
+                        }
+
+                        ctx.lineTo(end.x, end.y);
+                        batchCount++;
+
+                        if (config.isMain && (Math.abs(currentAlpha - lastAlpha) > 0.1 || batchCount > 20)) {
+                            ctx.globalAlpha = (lastAlpha + currentAlpha) / 2;
+                            ctx.stroke();
+                            ctx.beginPath();
+                            ctx.moveTo(end.x, end.y);
+                            batchCount = 0;
+                            lastAlpha = currentAlpha;
+                        }
+                    }
+
+                    if (batchCount > 0) {
+                        if (config.isMain) ctx.globalAlpha = lastAlpha;
+                        ctx.stroke();
+                    }
+
+                    ctx.restore(); 
+                };
+            }
+
+            function getPointByAngle(theta, factor, angleOffset, rate) {
+                var x = theta * factor * Math.cos(theta + angleOffset);
+                var z = -theta * factor * Math.sin(theta + angleOffset);
+                var y = rate * theta;
+                var point = projectTo2d(x, y, z);
+                point.alpha = Math.atan((y * factor / rate * 0.1 + 0.02 - z) * 40) * 0.35 + 0.65;
+                return point;
+            }
+
+            function getThetaChangeRate(theta, lineLength, rate, factor) {
+                return lineLength / Math.sqrt(rate * rate + factor * factor * theta * theta);
+            }
+
+            function projectTo2d(x, y, z) {
+                return {
+                    x: xScreenOffset + xScreenScale * (x / (z - zCamera)),
+                    y: yScreenOffset + yScreenScale * ((y - yCamera) / (z - zCamera))
+                };
+            }
+        }
+        
+        run();
+    </script>
+</body>
+</html>
